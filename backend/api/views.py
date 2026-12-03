@@ -1,3 +1,4 @@
+import time
 import os
 from io import BytesIO
 from google import genai
@@ -96,20 +97,65 @@ Candidate Resume:
 
         try:
             client = genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    response_schema=ResumeAnalysisSchema,
-                    temperature=0.25,
-                ),
-            )
-            parsed = ResumeAnalysisSchema.model_validate_json(response.text)
-            return Response(parsed.model_dump(), status=status.HTTP_200_OK)
+
+            max_attempts = 3
+
+            for attempt in range(max_attempts):
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_instruction,
+                            response_mime_type="application/json",
+                            response_schema=ResumeAnalysisSchema,
+                            temperature=0.25,
+                        ),
+                    )
+
+                    parsed = ResumeAnalysisSchema.model_validate_json(response.text)
+
+                    return Response(
+                        parsed.model_dump(),
+                        status=status.HTTP_200_OK
+                    )
+
+                except Exception as exc:
+                    error_message = str(exc)
+
+                    retryable = any(
+                        code in error_message
+                        for code in [
+                            "503",
+                            "UNAVAILABLE",
+                            "429",
+                            "RESOURCE_EXHAUSTED",
+                            "500",
+                            "INTERNAL",
+                            "504",
+                        ]
+                    )
+
+                    if retryable and attempt < max_attempts - 1:
+                        wait_time = 2 ** (attempt + 1)
+                        time.sleep(wait_time)
+                        continue
+
+                    if "503" in error_message or "UNAVAILABLE" in error_message:
+                        return Response(
+                            {
+                                "error": "Gemini is temporarily busy. Please try again in a minute."
+                            },
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE
+                        )
+
+                    return Response(
+                        {"error": f"LLM analysis failed: {error_message}"},
+                        status=status.HTTP_502_BAD_GATEWAY
+                    )
+
         except Exception as exc:
             return Response(
-                {"error": f"LLM analysis failed: {exc}"},
-                status=status.HTTP_502_BAD_GATEWAY,
+                {"error": f"LLM connection failed: {str(exc)}"},
+                status=status.HTTP_502_BAD_GATEWAY
             )
