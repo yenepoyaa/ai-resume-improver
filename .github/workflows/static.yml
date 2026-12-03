@@ -10,10 +10,6 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,13 +23,24 @@ jobs:
         with:
           node-version: 20
 
+      - name: Check Node and npm
+        run: |
+          node --version
+          npm --version
+
       - name: Install dependencies
-        working-directory: frontend
-        run: npm install
+        run: npm install --include=dev
+        working-directory: ./frontend
 
       - name: Build React
-        working-directory: frontend
         run: npm run build
+        working-directory: ./frontend
+
+      - name: Verify build
+        run: |
+          ls -la dist
+          test -f dist/index.html
+        working-directory: ./frontend
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
@@ -49,6 +56,6 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Deploy
+      - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
